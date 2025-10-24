@@ -1,58 +1,53 @@
-import fs from "fs";
-import path from "path";
-import sharp from "sharp";
-import { globby } from "globby";
-import prettyBytes from "pretty-bytes";
+#!/usr/bin/env node
+// remove_images.js
+// Usage: node remove_images.js --dir article [--dry-run]
 
-const SOURCE_DIR = "articles";
-const OUTPUT_DIR = "articles_optimized";
-const CONCURRENCY = 8; // ⚡ số file xử lý song song (tuỳ CPU)
+const fs = require('fs').promises;
+const path = require('path');
 
-fs.mkdirSync(OUTPUT_DIR, { recursive: true });
-const files = await globby([`${SOURCE_DIR}/**/*.svg`]);
+const VALID_EXT = new Set(['.png', '.svg']);
 
-let totalBefore = 0;
-let totalAfter = 0;
+function parseArgs() {
+  const args = process.argv.slice(2);
+  const out = { dir: 'article', dryRun: false };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if ((a === '--dir' || a === '-d') && args[i+1]) {
+      out.dir = args[i+1];
+      i++;
+    } else if (a === '--dry-run') {
+      out.dryRun = true;
+    }
+  }
+  return out;
+}
 
-async function optimizeFile(file) {
-  const outPath = path.join(OUTPUT_DIR, path.relative(SOURCE_DIR, file));
-  fs.mkdirSync(path.dirname(outPath), { recursive: true });
-
-  const before = fs.statSync(file).size;
-
-  try {
-    await sharp(file)
-      .webp({
-        quality: 10,       
-        lossless: false,     
-        alphaQuality: 30,    
-        effort: 4           
-      })
-      .toFile(outPath);
-
-    const after = fs.statSync(outPath).size;
-    totalBefore += before;
-    totalAfter += after;
-
-    console.log(
-      `🖼️ ${path.basename(file)}: ${prettyBytes(before)} → ${prettyBytes(after)} (${(
-        (after / before) *
-        100
-      ).toFixed(1)}%)`
-    );
-  } catch (err) {
-    console.error(`❌ Error optimizing ${file}:`, err.message);
+async function walkAndRemove(dir, dryRun) {
+  const entries = await fs.readdir(dir, { withFileTypes: true });
+  for (const ent of entries) {
+    const fullPath = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      await walkAndRemove(fullPath, dryRun);
+    } else if (ent.isFile()) {
+      const ext = path.extname(ent.name).toLowerCase();
+      if (VALID_EXT.has(ext)) {
+        console.log(`${dryRun ? '[DRY RUN] ' : ''}Xóa: ${fullPath}`);
+        if (!dryRun) {
+          try {
+            await fs.unlink(fullPath);
+          } catch (err) {
+            console.error(`Không thể xóa ${fullPath}: ${err.message}`);
+          }
+        }
+      }
+    }
   }
 }
 
-// ⚡ Chạy song song theo nhóm CONCURRENCY
-for (let i = 0; i < files.length; i += CONCURRENCY) {
-  const batch = files.slice(i, i + CONCURRENCY);
-  await Promise.allSettled(batch.map(optimizeFile));
-}
-
-console.log("\n=== 📊 Báo cáo tổng ===");
-console.log(`Tổng file: ${files.length}`);
-console.log(`Trước: ${prettyBytes(totalBefore)}`);
-console.log(`Sau:   ${prettyBytes(totalAfter)}`);
-console.log(`💾 Tiết kiệm: ${((1 - totalAfter / totalBefore) * 100).toFixed(1)}%`);
+(async () => {
+  const { dir, dryRun } = parseArgs();
+  const absDir = path.resolve(dir);
+  console.log(`Bắt đầu quét thư mục: ${absDir}`);
+  await walkAndRemove(absDir, dryRun);
+  console.log(dryRun ? '\n(DRY RUN) Không file nào bị xóa.' : '\nHoàn tất xoá file PNG và SVG.');
+})();
